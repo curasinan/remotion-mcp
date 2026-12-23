@@ -156,6 +156,8 @@ export async function startService(env: NodeJS.ProcessEnv, deps: StartDeps = {})
     });
   });
   const { port } = server.address() as AddressInfo;
+  // Quoted, since the manifest's two fields are only checked as non-empty strings: this must stay one line.
+  note(`service: pack ${JSON.stringify(pack.manifest.packHash)}, Remotion ${JSON.stringify(pack.manifest.remotionVersion)}`);
   note(`service: listening on ${cfg.host}:${port}`);
 
   let stopping: Promise<void> | undefined;
