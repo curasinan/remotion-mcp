@@ -1,0 +1,126 @@
+name: Verify service image
+
+# Runs this repository's three image proofs against one published digest: the recipe docs/DEPLOY.md gives deployers
+# ("Running the proofs on the digest you pin"), and the same checks ci.yml's `image` job runs on the image it builds
+# itself. service-image-publish.yml calls it on every digest it pushes. Run it by hand to prove an older digest.
+# Keep its steps in step with ci.yml's `image` job.
+on:
+  workflow_call:
+    inputs:
+      digest:
+        description: The published image's digest, sha256:<64 hex digits>
+        type: string
+        required: true
+      commit:
+        description: The full SHA of the commit the digest was built from
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      digest:
+        description: The published image's digest, sha256:<64 hex digits>
+        type: string
+        required: true
+      commit:
+        description: The full SHA of the commit the digest was built from
+        type: string
+        required: true
+
+# The package is public, so pulling it needs no token.
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    # A pack build, an image build and the three proofs take minutes; a hang must not hold a runner for GitHub's 360.
+    timeout-minutes: 30
+    env:
+      DIGEST: ${{ inputs.digest }}
+      COMMIT: ${{ inputs.commit }}
+    steps:
+      # Anything else would check out a branch or pull a tag, which can move under the proof.
+      - name: The inputs name one digest and one commit
+        run: |
+          if ! [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then echo "digest is not sha256:<64 hex digits>" >&2; exit 1; fi
+          if ! [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]]; then echo "commit is not a full commit SHA" >&2; exit 1; fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            fixtures/pack/package-lock.json
+      - run: npm ci
+      - run: npm run build:service
+      - run: npm ci --prefix fixtures/pack
+      - run: node scripts/build-pack.mjs fixtures/pack
+
+      - name: Build the derived image on the published digest
+        run: >
+          docker build --platform linux/amd64 -f fixtures/pack/Dockerfile.derived
+          --build-arg "SERVICE_IMAGE=ghcr.io/curasinan/remotion-viz-service@${DIGEST}"
+          -t rv-pack:pinned fixtures/pack
+      # The proofs below run rv-pack:pinned. This shows that image starts with every layer of the published one, so
+      # they prove the digest and not some other base.
+      - name: The derived image is built on that digest
+        run: |
+          image="ghcr.io/curasinan/remotion-viz-service@${DIGEST}"
+          docker pull --quiet --platform linux/amd64 "$image"
+          docker image inspect --format '{{json .RootFS.Layers}}' "$image" > published.json
+          docker image inspect --format '{{json .RootFS.Layers}}' rv-pack:pinned > derived.json
+          node -e '
+            const fs = require("node:fs");
+            const [published, derived] = ["published.json", "derived.json"].map((f) => JSON.parse(fs.readFileSync(f)));
+            if (published.length === 0 || !published.every((layer, i) => layer === derived[i])) {
+              console.error("the derived image does not start with the published layers");
+              process.exit(1);
+            }
+            console.log(`${published.length} published layers, then ${derived.length - published.length} of the pack`);
+          '
+
+      # Throwaway keys, generated here and passed by name, so they never appear in an argv.
+      - name: Image checks
+        run: |
+          key() { node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"; }
+          trap 'status=$?; [ "$status" -eq 0 ] || docker logs rv; docker rm -f rv >/dev/null; exit "$status"' EXIT
+          IDENTITY_HMAC_KEY="$(key)" AUDIT_HMAC_KEY="$(key)" docker run -d --name rv \
+            --health-start-period=120s --health-start-interval=1s \
+            -e SERVICE_AUDIENCE=ci -e IDENTITY_HMAC_KEY -e AUDIT_HMAC_KEY rv-pack:pinned
+          deadline=$((SECONDS + 120))
+          until [ "$(docker inspect --format '{{.State.Health.Status}}' rv)" = healthy ]; do
+            if [ "$(docker inspect --format '{{.State.Running}}' rv)" != true ] || [ "$SECONDS" -ge "$deadline" ]; then
+              echo "the checks container did not report healthy" >&2
+              exit 1
+            fi
+            sleep 1
+          done
+          docker exec -i rv sh -s < scripts/image-checks.sh
+      - name: End-to-end against the derived image
+        run: node scripts/image-e2e.mjs rv-pack:pinned
+      # tini stays PID 1, so the orphans the control run leaves are reaped.
+      - name: The /proc walk alone
+        run: |
+          key() { node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"; }
+          IDENTITY_HMAC_KEY="$(key)" AUDIT_HMAC_KEY="$(key)" docker run --rm --entrypoint /usr/bin/tini \
+            -e SERVICE_AUDIENCE=proof -e IDENTITY_HMAC_KEY -e AUDIT_HMAC_KEY \
+            -v "$PWD/scripts:/proof:ro" rv-pack:pinned -- node /proof/walk-only-proof.mjs
+
+      - name: Say so in the job summary
+        run: |
+          {
+            echo "## Proved"
+            echo
+            echo "image-checks.sh, image-e2e.mjs and walk-only-proof.mjs passed on the fixture pack built over:"
+            echo
+            echo '```'
+            echo "ghcr.io/curasinan/remotion-viz-service@${DIGEST}"
+            echo '```'
+            echo
+            echo "Pack and proofs from ${COMMIT}."
+          } >> "$GITHUB_STEP_SUMMARY"
