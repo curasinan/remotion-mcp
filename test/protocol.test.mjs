@@ -369,6 +369,35 @@ test("a negative frame reaches the CLI unchanged", async () => {
   assert.equal(JSON.parse(fs.readFileSync(recorded, "utf8"))[4], "--frame=-1");
 });
 
+// `remotion render` exits 0 for a directory and writes its own default file elsewhere, so without the check the tool
+// reported a 0-byte success; the other writers failed with a bare EISDIR.
+test("an output_path that is an existing directory is refused before anything runs", async () => {
+  const recorded = argvRecordingProject("output-is-dir");
+  const seed = await callTool("viz_render_svg", { svg: GOOD_SVG, width: 20, output_path: "dir-seed.png", return_image: false });
+  assert.equal(seed.result.isError, undefined);
+
+  const render = { project_dir: "output-is-dir", composition_id: "Main" };
+  for (const [name, args] of [
+    ["remotion_render_still", render],
+    ["remotion_render_still", { ...render, frames: [0, 1] }],
+    ["remotion_render_video", render],
+    ["viz_render_svg", { svg: GOOD_SVG }],
+    ["viz_render_html", { html: "<p>x</p>" }],
+    ["viz_compare", { before: "dir-seed.png", after: "dir-seed.png" }],
+  ]) {
+    // The project directory itself, a directory with a trailing slash, and the workspace root.
+    for (const output_path of ["output-is-dir", "output-is-dir/src/", "."]) {
+      const r = await callTool(name, { ...args, output_path });
+      const label = `${name} ${JSON.stringify(args.frames ?? null)} -> ${output_path}`;
+      assert.equal(r.result.isError, true, `${label} was not refused`);
+      assert.match(r.result.content[0].text, /is a directory, not a file/, label);
+      assert.match(r.result.content[0].text, /Next step: .*file name/, label);
+    }
+  }
+  assert.equal(fs.existsSync(recorded), false, "the Remotion CLI ran for an output path that was refused");
+  assert.equal(fs.existsSync(path.join(workspace, "output-is-dir.frames")), false);
+});
+
 // A legitimate SVG round-trips.
 test("a valid SVG rasterizes and writes inside the workspace", async () => {
   const r = await callTool("viz_render_svg", { svg: GOOD_SVG, width: 100, output_path: "out/ok.png", return_image: false });

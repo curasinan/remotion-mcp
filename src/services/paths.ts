@@ -91,6 +91,22 @@ export function resolveExistingDirectory(candidate: string): string {
   return resolved;
 }
 
+/**
+ * Resolves the path of a file a tool will write, refusing one that is already a directory. Unchecked, `remotion
+ * render` exits 0 for a directory and writes elsewhere, and a plain write fails with EISDIR. Creates nothing, so a
+ * tool can call it before its expensive work.
+ */
+export function resolveOutputFile(candidate: string): string {
+  const resolved = resolveInWorkspace(candidate);
+  if (fs.statSync(resolved, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new ToolInputError(
+      `output_path '${candidate}' is a directory, not a file.`,
+      "Add a file name to it, for example 'out/frame.png' or 'out/clip.mp4'.",
+    );
+  }
+  return resolved;
+}
+
 /** Creates an output file's parent directory, then re-checks it is inside the workspace. */
 export function ensureParentDirectory(filePath: string): void {
   const parent = path.dirname(filePath);

@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { FLAG_LIKE_MESSAGE, hasNoFlagLikeSegment, outputPathField, responseFormatField } from "../schemas/common.js";
 import { buildResponse, formatBytes, safeHandler } from "../services/format.js";
-import { displayPath, ensureParentDirectory, resolveInWorkspace } from "../services/paths.js";
+import { displayPath, ensureParentDirectory, resolveInWorkspace, resolveOutputFile } from "../services/paths.js";
 import { comparePngs } from "../services/png.js";
 import { ToolInputError } from "../types.js";
 
@@ -106,7 +106,7 @@ Error Handling:
 
       let written: string | null = null;
       if (input.output_path) {
-        const absolute = resolveInWorkspace(input.output_path);
+        const absolute = resolveOutputFile(input.output_path);
         ensureParentDirectory(absolute);
         fs.writeFileSync(absolute, result.diffPng);
         written = displayPath(absolute);

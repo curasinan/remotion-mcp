@@ -23,7 +23,7 @@ import {
   safeHandler,
   type ToolResponse,
 } from "../services/format.js";
-import { displayPath, ensureParentDirectory, resolveExistingDirectory, resolveInWorkspace } from "../services/paths.js";
+import { displayPath, ensureParentDirectory, resolveExistingDirectory, resolveOutputFile } from "../services/paths.js";
 import { tilePanels } from "../services/tile.js";
 import { ToolInputError } from "../types.js";
 import { requireEntryPoint } from "../services/entrypoint.js";
@@ -157,7 +157,7 @@ function prepareRender(
     );
   }
   const entry = requireEntryPoint(dir, entryPoint);
-  const output = resolveInWorkspace(outputPath);
+  const output = resolveOutputFile(outputPath);
   ensureParentDirectory(output);
 
   const outputArg = path.relative(dir, output);

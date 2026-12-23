@@ -16,7 +16,7 @@ import {
   safeHandler,
   type ToolResponse,
 } from "../services/format.js";
-import { displayPath, ensureParentDirectory, resolveInWorkspace } from "../services/paths.js";
+import { displayPath, ensureParentDirectory, resolveInWorkspace, resolveOutputFile } from "../services/paths.js";
 import { rasterizeHtml, rasterizeSvg } from "../services/raster.js";
 import { networkPolicyFromEnvironment } from "../services/network.js";
 import { recordAuditEvent } from "../services/audit.js";
@@ -104,7 +104,7 @@ function attachAndWrite(
 ): { written: string | null; attached: boolean } {
   let written: string | null = null;
   if (outputPath) {
-    const absolute = resolveInWorkspace(outputPath);
+    const absolute = resolveOutputFile(outputPath);
     ensureParentDirectory(absolute);
     fs.writeFileSync(absolute, png);
     written = displayPath(absolute);
@@ -349,6 +349,9 @@ Error Handling:
           "Trim the markup, or move large inline data URIs into a file and reference it locally.",
         );
       }
+
+      // Before the browser starts; attachAndWrite resolves the path again when it writes.
+      if (input.output_path) resolveOutputFile(input.output_path);
 
       const policy = networkPolicyFromEnvironment();
       const raster = await rasterizeHtml(
