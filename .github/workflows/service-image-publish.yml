@@ -14,11 +14,8 @@ permissions:
   contents: read
   packages: write
 
-# One publish at a time; queue instead of cancelling a running one.
-concurrency:
-  group: service-image-publish
-  cancel-in-progress: false
-
+# No concurrency group: each run pushes only its own commit's tag, and a group would cancel a waiting run, so a merge
+# that lands between two others would never be published.
 jobs:
   publish:
     if: vars.PUBLISH_SERVICE_IMAGE == 'true'

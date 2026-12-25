@@ -81,7 +81,7 @@ jobs:
               console.error("the derived image does not start with the published layers");
               process.exit(1);
             }
-            console.log(`${published.length} published layers, then ${derived.length - published.length} of the pack`);
+            console.log(published.length + " published layers, then " + (derived.length - published.length) + " of the pack");
           '
 
       # Throwaway keys, generated here and passed by name, so they never appear in an argv.
