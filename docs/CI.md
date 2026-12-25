@@ -226,8 +226,8 @@ and `slow`. The job installs it with its own lockfile and builds it the way
    wrote into it. This job has the real CLI installed, so the script starts the
    server and renders a still, a strip, a one-frame mp4 and a gif from
    `fixtures/pack/stdio-check/`, an entry point that is not in the pack. It
-   compares each reported path and size with the file on disk, and reads the
-   frame numbers back from the pixels.
+   compares each reported path and size with the file on disk, reads the frame
+   numbers back from the pixels, and counts the frames in the mp4 and the gif.
 
 **Recorded evidence: the stdio check fails on the release before it.** On
 2026-12-25, against v1.2.1, three of its five cases failed. `frames` on

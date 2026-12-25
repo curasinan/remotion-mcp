@@ -4,6 +4,7 @@
 // Without an argument it runs dist/index.js, so `npm run build` first.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -17,6 +18,8 @@ const SERVER = path.resolve(process.argv[2] ?? path.join(REPO, "dist", "index.js
 const CALL_TIMEOUT_MS = 240_000;
 
 const out = fs.mkdtempSync(path.join(PROJECT, "tmp-stdio-check-"));
+/** Keeps these calls out of the user's own audit log and Studio registry. */
+const state = fs.mkdtempSync(path.join(os.tmpdir(), "stdio-render-check-"));
 const relative = (name) => path.relative(REPO, path.join(out, name)).split(path.sep).join("/");
 const client = new Client({ name: "stdio-render-check", version: "1.0.0" });
 
@@ -47,6 +50,32 @@ function frameAt(png, x, y) {
   return Math.round(r / 20);
 }
 
+/** The number of images in a GIF. */
+function gifFrames(gif) {
+  const tableSize = (flags) => (flags & 0x80 ? 3 * (2 << (flags & 7)) : 0);
+  let at = 13 + tableSize(gif[10]);
+  let images = 0;
+  while (gif[at] !== 0x3b) {
+    if (gif[at] === 0x2c) {
+      images += 1;
+      at += 11 + tableSize(gif[at + 9]);
+    } else {
+      assert.equal(gif[at], 0x21, `not a GIF block at byte ${at}`);
+      at += 2;
+    }
+    while (gif[at] !== 0) at += gif[at] + 1;
+    at += 1;
+  }
+  return images;
+}
+
+/** The number of samples in an mp4's only track: the count in its `stsz` box. */
+function mp4Frames(mp4) {
+  const at = mp4.indexOf("stsz", 0, "latin1");
+  assert.ok(at > 0 && mp4.indexOf("stsz", at + 4, "latin1") === -1, "expected exactly one track");
+  return mp4.readUInt32BE(at + 12);
+}
+
 const CASES = {
   "a still shows the frame asked for": async () => {
     const { bytes } = await written("remotion_render_still", { frame: 4, return_image: false }, "still.png");
@@ -64,10 +93,12 @@ const CASES = {
   "one frame is a one-frame mp4": async () => {
     const { bytes } = await written("remotion_render_video", { frames: "3" }, "one.mp4");
     assert.equal(bytes.toString("latin1", 4, 8), "ftyp");
+    assert.equal(mp4Frames(bytes), 1);
   },
-  "a range is a gif": async () => {
+  "a three-frame range is a three-frame gif": async () => {
     const { bytes } = await written("remotion_render_video", { frames: "0-2", codec: "gif" }, "range.gif");
     assert.equal(bytes.toString("latin1", 0, 4), "GIF8");
+    assert.equal(gifFrames(bytes), 3);
   },
   "a video path without an extension is refused, and nothing is written": async () => {
     const before = fs.readdirSync(out);
@@ -82,7 +113,11 @@ let failed = 0;
 try {
   await client.connect(new StdioClientTransport({
     command: process.execPath, args: [SERVER],
-    env: { ...process.env, REMOTION_MCP_WORKSPACE: REPO }, stderr: "ignore",
+    env: {
+      ...process.env, REMOTION_MCP_WORKSPACE: REPO, REMOTION_MCP_STATE_DIR: state,
+      REMOTION_MCP_AUDIT_LOG: path.join(state, "audit.jsonl"),
+    },
+    stderr: "ignore",
   }));
   for (const [label, run] of Object.entries(CASES)) {
     const started = performance.now();
@@ -96,7 +131,7 @@ try {
   }
 } finally {
   await client.close();
-  fs.rmSync(out, { recursive: true, force: true });
+  for (const dir of [out, state]) fs.rmSync(dir, { recursive: true, force: true });
 }
 console.log(failed === 0 ? "stdio-render-check: every case passed" : `stdio-render-check: ${failed} case(s) failed`);
 process.exitCode = failed === 0 ? 0 : 1;
