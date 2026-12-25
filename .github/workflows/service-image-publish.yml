@@ -2,10 +2,9 @@ name: Service image
 
 # Builds Dockerfile.service for linux/amd64 and pushes it to GHCR (design 5.9, docs/DEPLOY.md). Off until the owner
 # sets the repository variable PUBLISH_SERVICE_IMAGE to 'true' (design 1, ruling 3). Deployers pin the image by the
-# digest this job writes to its summary. It rebuilds from the floating node:22-bookworm-slim base, so no check runs
-# against the digest it publishes. Before rollout, docs/DEPLOY.md tells deployers to run scripts/image-e2e.mjs and
-# scripts/walk-only-proof.mjs against the pinned digest, with the fixture pack built on it, and scripts/image-checks.sh
-# against their own derived image.
+# digest this job writes to its summary. It rebuilds from the floating node:22-bookworm-slim base, so ci.yml's `image`
+# job proves a different build. The `verify` job runs the same proofs on the digest just published. It runs after the
+# push, so it cannot stop a bad image from being published: a red run means that digest must not be pinned.
 on:
   push:
     branches: [main]
@@ -15,17 +14,16 @@ permissions:
   contents: read
   packages: write
 
-# One publish at a time; queue instead of cancelling a running one.
-concurrency:
-  group: service-image-publish
-  cancel-in-progress: false
-
+# No concurrency group: each run pushes only its own commit's tag, and a group would cancel a waiting run, so a merge
+# that lands between two others would never be published.
 jobs:
   publish:
     if: vars.PUBLISH_SERVICE_IMAGE == 'true'
     runs-on: ubuntu-latest
     # One image build and a push; a hang must not hold a runner for GitHub's 360 minutes.
     timeout-minutes: 30
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,7 +60,7 @@ jobs:
           {
             echo "## Service image"
             echo
-            echo "Pin this in the derived image's SERVICE_IMAGE build argument:"
+            echo "Once this run's verify job is green, pin this in the derived image's SERVICE_IMAGE build argument:"
             echo
             echo '```'
             echo "ghcr.io/curasinan/remotion-viz-service@${DIGEST}"
@@ -70,3 +68,13 @@ jobs:
             echo
             echo "Built from ${COMMIT}, linux/amd64."
           } >> "$GITHUB_STEP_SUMMARY"
+
+  verify:
+    needs: publish
+    # Pulls a public image and nothing else, so it does not inherit packages: write.
+    permissions:
+      contents: read
+    uses: ./.github/workflows/verify-service-image.yml
+    with:
+      digest: ${{ needs.publish.outputs.digest }}
+      commit: ${{ github.sha }}

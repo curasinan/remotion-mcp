@@ -1,6 +1,6 @@
 # CI and release pipeline
 
-Five workflows. This file says what each gate proves, and — where it matters —
+Six workflows. This file says what each gate proves, and — where it matters —
 what evidence exists that the gate actually catches something, rather than only
 that it has stayed quiet.
 
@@ -8,7 +8,7 @@ That distinction is the organising idea here. A gate nobody has watched fail is
 indistinguishable from a gate that is switched off, so several of the checks
 below have a recorded moment where they caught a deliberately planted defect.
 
-## `ci.yml` — on every push and pull request
+## `ci.yml` — on every pull request and every push to `main`
 
 | Job | Needs | What it is for |
 | --- | --- | --- |
@@ -403,12 +403,12 @@ unanswered request fails its case. A walk-only-proof run that fails, a
 rejected render or a Chrome that never appears included, is aborted, its
 cleanup awaited, and what it left killed and reaped, before the next run.
 
-**Recorded evidence: the images were built and run locally on 2026-11-13.
-This job has not yet run on GitHub.** The run was Task 10's Step 4, on Docker
-Desktop's Linux engine on a Windows 11 host (`docker version`: Docker
+**Recorded evidence: the images were built and run locally on 2026-11-13.**
+The job has run on GitHub since 2026-11-15, on every pull request and every push
+to `main`. The measurements below are the local run's. It was Task 10's Step 4,
+on Docker Desktop's Linux engine on a Windows 11 host (`docker version`: Docker
 Desktop 4.57.0, Engine 29.1.3, linux/amd64), with the commands above, from
-commit `a534d13`'s tree. The
-fixture pack was built in WSL Ubuntu with Node 22, and its `packHash` was
+commit `a534d13`'s tree. The fixture pack was built in WSL Ubuntu with Node 22, and its `packHash` was
 `sha256:1974bbdb8107eaadec20b40d1cd090ec95ce2ce590e3baf0e7871b91dbcab93a`, as
 in Task 9. Both images' `node:22-bookworm-slim` stages resolved to
 `sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee`.
@@ -547,21 +547,20 @@ required.
 Builds `Dockerfile.service` for linux/amd64 and pushes it to
 `ghcr.io/curasinan/remotion-viz-service`, tagged with the commit SHA. The job
 runs only when the repository variable `PUBLISH_SERVICE_IMAGE` is `'true'`,
-which the owner sets when publishing is approved (design §1, ruling 3); until
-then it is skipped. It holds `contents: read` and `packages: write`, and
-nothing else. The pushed image's digest goes into the job summary, and that
-digest, never the tag, is what a deployer pins as the derived image's
-`SERVICE_IMAGE` ([`DEPLOY.md`](DEPLOY.md)). It has not run yet. It has
+which the owner sets when publishing is approved (design §1, ruling 3). It has
+been `true` since 2026-11-26. The job holds `contents: read` and
+`packages: write`, and nothing else. The pushed image's digest goes into the
+job summary, and that digest, never the tag, is what a deployer pins as the
+derived image's `SERVICE_IMAGE` ([`DEPLOY.md`](DEPLOY.md)). It has
 `timeout-minutes: 30`.
 
-**No check runs against the digest it publishes.** It rebuilds the image
-from the floating `node:22-bookworm-slim` base, so the image the `image` job
-proved for the same commit is a separate build, possibly on a different
-base. DEPLOY.md tells deployers to run `image-e2e.mjs` and
-`walk-only-proof.mjs` on the fixture pack built over the pinned digest, and
-`scripts/image-checks.sh` against their own derived image, before rollout.
-Pinning the base, or gating the publish on the `image` job, is an owner
-decision.
+**Its `verify` job proves the digest it published.** The publish job rebuilds
+the image from the floating `node:22-bookworm-slim` base, so the image the
+`image` job proved for the same commit is a separate build, possibly on a
+different base. `verify` calls `verify-service-image.yml` (next section) on the
+new digest, with `contents: read` alone. It runs after the push, so it does not
+gate the publish: a red run leaves a published digest that must not be pinned.
+Pinning the base, or gating the publish, is still an owner decision.
 
 **The package is public.** This section used to say the first publish would
 create a private package. It did not: the first publish, on 2026-11-26 from
@@ -569,6 +568,36 @@ create a private package. It did not: the first publish, on 2026-11-26 from
 pulls, and a package made public cannot be made private again. The image's
 `org.opencontainers.image.source` label links the package to this repository
 ([`DEPLOY.md`](DEPLOY.md#the-images)).
+
+## `verify-service-image.yml` — on every published digest, and by hand
+
+Takes a digest and the commit it was built from, and refuses anything but a full
+`sha256:` digest and a full commit SHA, since a tag or a branch can move. It
+checks out that commit, builds the fixture pack, builds the derived image on
+`ghcr.io/curasinan/remotion-viz-service@<digest>`, and runs the `image` job's
+three proofs: `image-checks.sh`, `image-e2e.mjs` and `walk-only-proof.mjs`.
+Before the proofs it checks that the derived image starts with every layer of
+the published one, so they cannot pass on some other base. Its steps are a copy
+of the `image` job's; change both together.
+
+To prove an older digest, from any commit since `b44ac0f`:
+
+```sh
+gh workflow run verify-service-image.yml -f digest=sha256:<digest> -f commit=<full SHA>
+```
+
+**Recorded evidence: it was run on GitHub before it merged, and seen to fail.** On
+2026-12-23 a throwaway branch called it four times
+([run 51414460903](https://github.com/curasinan/remotion-mcp/actions/runs/51414460903)):
+
+| Input | Result |
+| --- | --- |
+| `sha256:abf0962f…` from `b44ac0f` | All three proofs passed. The image has 12 layers, and the pack adds one. |
+| `sha256:79b7cb54…` from `d2b1256` | All three proofs passed, with the same layer counts. |
+| a digest that was never published | Failed at the derived build: not found. |
+| `latest` instead of a digest | Refused by the input check, before anything ran. |
+
+`sha256:61eef2ff…`, published from `37d415d` on 2026-11-26, has not been proved.
 
 ## `pages.yml` — the landing site
 
