@@ -92,16 +92,28 @@ export function resolveExistingDirectory(candidate: string): string {
 }
 
 /**
- * Resolves the path of a file a tool will write, refusing one that is already a directory. Unchecked, `remotion
- * render` exits 0 for a directory and writes elsewhere, and a plain write fails with EISDIR. Creates nothing, so a
- * tool can call it before its expensive work.
+ * Resolves the path of a file a tool will write. It refuses a path that names a directory, which `remotion render`
+ * answers by writing to another path and still exiting 0, and a broken link, which a write would follow out of the
+ * workspace. Creates nothing, so a tool can call it before its expensive work.
  */
 export function resolveOutputFile(candidate: string): string {
   const resolved = resolveInWorkspace(candidate);
-  if (fs.statSync(resolved, { throwIfNoEntry: false })?.isDirectory()) {
+  const namesDirectory =
+    candidate.endsWith("/")
+    || candidate.endsWith(path.sep)
+    || fs.statSync(resolved, { throwIfNoEntry: false })?.isDirectory();
+  if (namesDirectory) {
     throw new ToolInputError(
-      `output_path '${candidate}' is a directory, not a file.`,
+      `output_path '${candidate}' names a directory, not a file.`,
       "Add a file name to it, for example 'out/frame.png' or 'out/clip.mp4'.",
+    );
+  }
+  // resolveInWorkspace followed every link that leads somewhere, so one that is still here has no target.
+  if (fs.lstatSync(resolved, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    throw new ToolInputError(
+      `output_path '${candidate}' is a broken link.`,
+      "Remove the link, or pass another path.",
+      "path_traversal",
     );
   }
   return resolved;
