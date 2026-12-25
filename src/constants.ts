@@ -3,7 +3,7 @@
 export const SERVER_NAME = "remotion-viz-mcp-server";
 
 /** Must equal manifest.json's `version`; tests and the bundle build enforce this. */
-export const SERVER_VERSION = "1.2.1";
+export const SERVER_VERSION = "1.2.2";
 
 /** Maximum characters returned in any single tool response body. */
 export const CHARACTER_LIMIT = 25_000;
