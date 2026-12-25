@@ -23,8 +23,8 @@
     "dev": "tsx watch src/index.ts",
     "clean": "rm -rf dist",
     "inspect": "npx @modelcontextprotocol/inspector node dist/index.js",
-    "test": "node --test test/unit.test.mjs test/protocol.test.mjs test/process-leak.test.mjs test/audit.test.mjs test/dashboard.test.mjs test/audit-isolation.test.mjs test/limits.test.mjs test/timeouts.test.mjs test/html.test.mjs test/studio.test.mjs test/engines.test.mjs test/version-sync.test.mjs test/profiles.test.mjs test/identity.test.mjs test/templates.test.mjs test/render-process.test.mjs test/service-tools.test.mjs test/service-http.test.mjs test/service-start.test.mjs test/absence.test.mjs test/zod-gate.test.mjs test/pack-files.test.mjs test/build-pack.test.mjs test/healthcheck.test.mjs test/check-gateway.test.mjs",
-    "test:coverage": "node --test --experimental-test-coverage test/unit.test.mjs test/protocol.test.mjs test/process-leak.test.mjs test/audit.test.mjs test/dashboard.test.mjs test/audit-isolation.test.mjs test/limits.test.mjs test/timeouts.test.mjs test/html.test.mjs test/studio.test.mjs test/engines.test.mjs test/version-sync.test.mjs test/profiles.test.mjs test/identity.test.mjs test/templates.test.mjs test/render-process.test.mjs test/service-tools.test.mjs test/service-http.test.mjs test/service-start.test.mjs test/absence.test.mjs test/zod-gate.test.mjs test/pack-files.test.mjs test/build-pack.test.mjs test/healthcheck.test.mjs test/check-gateway.test.mjs",
+    "test": "node --test test/unit.test.mjs test/protocol.test.mjs test/process-leak.test.mjs test/audit.test.mjs test/dashboard.test.mjs test/audit-isolation.test.mjs test/limits.test.mjs test/timeouts.test.mjs test/html.test.mjs test/studio.test.mjs test/engines.test.mjs test/version-sync.test.mjs test/profiles.test.mjs test/identity.test.mjs test/templates.test.mjs test/render-process.test.mjs test/service-tools.test.mjs test/service-http.test.mjs test/service-start.test.mjs test/absence.test.mjs test/zod-gate.test.mjs test/pack-files.test.mjs test/build-pack.test.mjs test/healthcheck.test.mjs test/check-gateway.test.mjs test/release-scripts.test.mjs",
+    "test:coverage": "node --test --experimental-test-coverage test/unit.test.mjs test/protocol.test.mjs test/process-leak.test.mjs test/audit.test.mjs test/dashboard.test.mjs test/audit-isolation.test.mjs test/limits.test.mjs test/timeouts.test.mjs test/html.test.mjs test/studio.test.mjs test/engines.test.mjs test/version-sync.test.mjs test/profiles.test.mjs test/identity.test.mjs test/templates.test.mjs test/render-process.test.mjs test/service-tools.test.mjs test/service-http.test.mjs test/service-start.test.mjs test/absence.test.mjs test/zod-gate.test.mjs test/pack-files.test.mjs test/build-pack.test.mjs test/healthcheck.test.mjs test/check-gateway.test.mjs test/release-scripts.test.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test:smoke": "node smoke-test.mjs",
@@ -70,8 +70,8 @@
       [
         "@semantic-release/exec",
         {
-          "verifyReleaseCmd": "node -e \"const c=require('./package.json').version,n='${nextRelease.version}',p=v=>v.split('.').map(s=>s.padStart(6,'0')).join('.');if(p(n)<=p(c)){console.error('Refusing to release '+n+': package.json already states '+c+'. semantic-release derives the next version from git tags and this repository has none, so it restarts at 1.0.0 and would publish a downgrade. Tag the commit that shipped '+c+' as v'+c+', push the tag, then re-run.');process.exit(1)}\"",
-          "prepareCmd": "node scripts/sync-version.mjs ${nextRelease.version} && npm run build && npm run bundle && node scripts/check-bundle-size.mjs"
+          "verifyReleaseCmd": "node scripts/check-next-version.mjs ${nextRelease.version}",
+          "prepareCmd": "node scripts/sync-version.mjs ${nextRelease.version} && npm run build && npm run bundle && node scripts/check-bundle-size.mjs && node scripts/sign-bundle.mjs"
         }
       ],
       [
@@ -92,6 +92,12 @@
           "assets": [
             {
               "path": "*.mcpb"
+            },
+            {
+              "path": "*.mcpb.sig"
+            },
+            {
+              "path": "*.mcpb.pem"
             }
           ],
           "successCommentCondition": false

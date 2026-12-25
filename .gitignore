@@ -3,6 +3,8 @@ dist
 *.log
 build
 *.mcpb
+*.mcpb.sig
+*.mcpb.pem
 
 # Output of scripts/verify-bundle-runtime.mjs.
 /extracted/

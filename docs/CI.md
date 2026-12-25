@@ -530,18 +530,24 @@ wondering why a non-existent `canary.yml` is listed, this is why; leave it.
 
 semantic-release decides the version from commit types, `@semantic-release/exec`
 runs `scripts/sync-version.mjs` so `package.json`, `manifest.json` and
-`SERVER_VERSION` move together, then builds, bundles, and enforces the size gate
-before anything is tagged. cosign signs the artifact keyless and verifies its own
-signature before the job ends.
+`SERVER_VERSION` move together, then builds, bundles, enforces the size gate, and
+runs `scripts/sign-bundle.mjs`: cosign signs the artifact keyless and verifies its
+own signature. All of that happens before the version commit, the tag and the
+GitHub Release exist, and the signature is uploaded with the bundle while the
+Release is still a draft.
 
-Three things worth knowing:
+Four things worth knowing:
 
 - **The gate runs before `npx semantic-release`,** so a failure leaves no tag.
   It covers type-check, build, the service build, the browser assertion and
   the suite on ubuntu/Node 24 — *not* the full matrix, not `verify-bundle`,
   not the conformance check. A green release is not a green matrix.
-- **A downgrade guard refuses any computed version at or below the one in
-  `package.json`.** It exists because with no tags in the repository
+- **A failed signature stops the release.** That includes a Sigstore outage:
+  nothing is published until it is over. Up to v1.2.2 the bundle was signed after
+  publishing, so a failure would have left an unsigned release that no re-run
+  could sign.
+- **A downgrade guard (`scripts/check-next-version.mjs`) refuses any computed
+  version at or below the one in `package.json`.** It exists because with no tags in the repository
   semantic-release restarts at `1.0.0` and would have published a downgrade,
   rewriting all three version files and pushing that to `main`. Confirmed in a
   dry run before it could happen; after tagging `v1.2.0` the same dry run
@@ -550,6 +556,41 @@ Three things worth knowing:
   breaking changes) trigger one. A run of `ci:`, `docs:`, `test:`, `build:` and
   `refactor:` commits correctly publishes nothing — the workflow still runs the
   full gate before deciding.
+
+The last step, `scripts/check-release.mjs`, reads the version stated by the
+checkout, by `main` and by the newest tag, and fails unless each is a public
+Release with its bundle, signature and certificate. It runs even when there was
+nothing to release, so an unfinished release keeps this workflow red.
+
+### Recovering a failed release
+
+`protect-main` must be disabled while semantic-release pushes the version commit.
+Re-enable it as soon as the tag exists.
+
+First look at how far the run got:
+
+- **`main` has no new version commit.** Nothing was released. Fix the cause (often
+  the ruleset was still active) and re-run the job. If `main` has moved since,
+  start the workflow on `main` instead: semantic-release does nothing on a commit
+  that is behind it.
+- **There is a draft Release with the bundle, `.sig` and `.pem`.** Delete nothing:
+  either only the last step of publishing failed, or the version was public and
+  its tag was deleted, which turns a Release back into a draft. If the tag is
+  missing, put it back on the `chore(release): x.y.z` commit. Then publish the
+  draft.
+- **`main` has the version commit, but that version was never public and there is
+  no such draft.** No re-run can finish this one: the bundle and its signature
+  went with the runner. Do not add a missing tag by hand, because the next run
+  would then find nothing to release. Instead:
+  1. Delete the incomplete draft and the tag, if they exist. Deleting a draft does
+     not delete its tag, and while the tag exists nothing is released again.
+  2. Undo the version commit in a pull request. Write the commit message and the
+     title yourself, for example `chore: undo the version commit of 1.2.3`. The
+     message `git revert` proposes contains `[skip ci]`, and GitHub then runs no
+     checks on the pull request.
+  3. Merge it. That push starts the release again, with the same version.
+- **The Release is public, but a file is missing.** Do not replace it. Merge a
+  `fix:` commit and release the next version.
 
 See [`../README.md#verifying-a-release`](../README.md) for the verification
 recipe, including why cosign 3 cannot verify these artifacts and a 2.x binary is
