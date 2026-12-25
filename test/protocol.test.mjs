@@ -233,7 +233,11 @@ function stubProject(name, stubBody) {
   return proj;
 }
 
-/** Stub that writes `produce(frames)` PNGs into the output directory. */
+/**
+ * Stub that writes `produce(frames)` PNGs into the output directory. Like the real CLI, it refuses a sequence directory
+ * with an extension; releases before 4.0.530 counted a dot anywhere in the path, so this does too. It also refuses an
+ * existing directory without --overwrite, as the CLI does when the project's config turns overwriting off.
+ */
 function sequenceStub(seedPath, produce = "frames") {
   return `
 const fs = require("node:fs");
@@ -241,6 +245,14 @@ const path = require("node:path");
 const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(path.join(workspace, "invocations.log"))}, args.join(" ") + "\\n");
 const outDir = args[3];
+if (outDir.includes(".")) {
+  console.error("Error: The output directory of the image sequence cannot have an extension. Got: " + outDir.split(".").pop());
+  process.exit(1);
+}
+if (fs.existsSync(outDir) && !args.includes("--overwrite")) {
+  console.error("Error: File at " + outDir + " already exists. Use --overwrite to overwrite.");
+  process.exit(1);
+}
 const framesArg = (args.find((a) => a.startsWith("--frames=")) || "").slice("--frames=".length);
 const frames = framesArg ? framesArg.split(",").map(Number) : [];
 const chosen = ${produce};
@@ -305,8 +317,9 @@ test("a strip is ONE CLI invocation, not one per frame", async () => {
   assert.equal(fs.existsSync(path.join(workspace, "strip-ok/out/strip.png")), true);
 
   // The scratch sequence directory must not survive.
-  assert.equal(fs.existsSync(path.join(workspace, "strip-ok/out/strip.png.frames")), false,
-    "the intermediate frame directory was left in the workspace");
+  assert.deepEqual(fs.readdirSync(path.join(workspace, "strip-ok")).sort(), ["node_modules", "out", "package.json", "src"],
+    "the intermediate frame directory was left in the project");
+  assert.deepEqual(fs.readdirSync(path.join(workspace, "strip-ok/out")), ["strip.png"]);
 });
 
 test("a strip missing frames is refused rather than shown as complete", async () => {
@@ -367,6 +380,79 @@ test("a negative frame reaches the CLI unchanged", async () => {
   assert.equal(r.result.isError, undefined, r.result.content[0].text.slice(0, 300));
   assert.equal(fs.existsSync(recorded), true, "the stub CLI never ran, so no argv was recorded");
   assert.equal(JSON.parse(fs.readFileSync(recorded, "utf8"))[4], "--frame=-1");
+});
+
+// Unchecked, the tools misreported these: `remotion render` exits 0 and writes to another path, and a plain write either
+// fails with a bare EISDIR or turns "newdir/" into a file called newdir.
+test("an output_path that names a directory is refused before anything runs", async () => {
+  const recorded = argvRecordingProject("output-is-dir");
+  const seed = await callTool("viz_render_svg", { svg: GOOD_SVG, width: 20, output_path: "dir-seed.png", return_image: false });
+  assert.equal(seed.result.isError, undefined);
+
+  const render = { project_dir: "output-is-dir", composition_id: "Main" };
+  for (const [name, args] of [
+    ["remotion_render_still", render],
+    ["remotion_render_still", { ...render, frames: [0, 1] }],
+    ["remotion_render_video", render],
+    ["viz_render_svg", { svg: GOOD_SVG }],
+    ["viz_render_html", { html: "<p>x</p>" }],
+    ["viz_compare", { before: "dir-seed.png", after: "dir-seed.png" }],
+  ]) {
+    // An existing directory, with and without a trailing slash, the workspace root, and one that does not exist yet.
+    for (const output_path of ["output-is-dir", "output-is-dir/src/", ".", "not-made-yet/"]) {
+      const r = await callTool(name, { ...args, output_path });
+      const label = `${name} ${JSON.stringify(args.frames ?? null)} -> ${output_path}`;
+      assert.equal(r.result.isError, true, `${label} was not refused`);
+      assert.match(r.result.content[0].text, /names a directory, not a file/, label);
+      assert.match(r.result.content[0].text, /Next step: .*file name/, label);
+    }
+  }
+  assert.equal(fs.existsSync(recorded), false, "the Remotion CLI ran for an output path that was refused");
+  assert.equal(fs.existsSync(path.join(workspace, "not-made-yet")), false);
+});
+
+// The CLI appends the codec's extension to a name without one, so the tool looked for a file that was never written.
+test("a video output_path without a file extension is refused before the CLI runs", async () => {
+  const recorded = argvRecordingProject("video-no-ext");
+  for (const [codec, example] of [["h264", "clip.mp4"], ["vp9", "clip.webm"], ["prores", "clip.mov"], ["gif", "clip.gif"]]) {
+    const r = await callTool("remotion_render_video", {
+      project_dir: "video-no-ext", composition_id: "Main", codec, output_path: "video-no-ext/made.by.test/clip",
+    });
+    assert.equal(r.result.isError, true, `${codec} was not refused`);
+    assert.match(r.result.content[0].text, /has no file extension/);
+    assert.ok(r.result.content[0].text.includes(`'${example}'`), r.result.content[0].text);
+  }
+  assert.equal(fs.existsSync(recorded), false, "the Remotion CLI ran for an output path that was refused");
+  assert.equal(fs.existsSync(path.join(workspace, "video-no-ext/made.by.test")), false, "a refused call made a directory");
+});
+
+// A lone number switches the CLI to image-sequence mode, which refuses every file name.
+test("a single frame reaches the CLI as a one-frame range", async () => {
+  const recorded = argvRecordingProject("video-one-frame");
+  for (const [frames, expected] of [["30", "--frames=30-30"], ["0-90", "--frames=0-90"], ["100-", "--frames=100-"]]) {
+    const r = await callTool("remotion_render_video", {
+      project_dir: "video-one-frame", composition_id: "Main", output_path: "video-one-frame/out/a.mp4", frames,
+    });
+    assert.equal(r.result.isError, undefined, r.result.content[0].text.slice(0, 300));
+    assert.ok(JSON.parse(fs.readFileSync(recorded, "utf8")).includes(expected), `${frames} did not become ${expected}`);
+    assert.equal(r.result.structuredContent.frames, frames);
+  }
+});
+
+// A write follows a link whose target does not exist, so it could create a file outside the workspace.
+test("an output_path that is a broken link is refused, and nothing is created at its target", async () => {
+  const outside = path.join(path.dirname(workspace), `${path.basename(workspace)}-link-target`);
+  // A junction needs no privilege on Windows, and is an ordinary symlink elsewhere.
+  fs.symlinkSync(outside, path.join(workspace, "broken.png"), "junction");
+  try {
+    const r = await callTool("viz_render_svg", { svg: GOOD_SVG, width: 20, output_path: "broken.png", return_image: false });
+    assert.equal(r.result.isError, true, "a write through a broken link was not refused");
+    assert.match(r.result.content[0].text, /is a broken link/);
+    assert.equal(fs.existsSync(outside), false, "a file was created outside the workspace");
+  } finally {
+    fs.rmSync(path.join(workspace, "broken.png"), { force: true });
+    fs.rmSync(outside, { force: true });
+  }
 });
 
 // A legitimate SVG round-trips.

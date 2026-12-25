@@ -116,9 +116,10 @@ test("every harness that spawns the server redirects ALL of its persistent state
       if (!e.isFile() || !e.name.endsWith(".mjs")) continue;
       const full = path.join(dir, e.name);
       const src = fs.readFileSync(full, "utf8");
-      // Must name the server AND drive it over JSON-RPC; merely naming the bundle is not a spawn.
+      // Must name the server AND drive it, over raw JSON-RPC or the SDK's client; merely naming the bundle is not a spawn.
       const namesServer = src.includes("dist/index.js") || src.includes('"server", "index.js"');
-      if (!namesServer || !src.includes('"initialize"')) continue;
+      const drives = src.includes('"initialize"') || src.includes("StdioClientTransport");
+      if (!namesServer || !drives) continue;
       // Isolated either by the state-dir override or by redirecting platform dirs plus tmpdir.
       const byOverride = src.includes("REMOTION_MCP_STATE_DIR");
       const byRedirect = /LOCALAPPDATA|XDG_STATE_HOME/.test(src) && /TMPDIR|TEMP:/.test(src);

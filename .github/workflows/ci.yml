@@ -233,6 +233,11 @@ jobs:
           path: fixtures/pack/dist-pack/
           include-hidden-files: true
           if-no-files-found: error
+      # The suite's Remotion CLI is a stub. This job has the real one installed, so the stdio render tools meet it here.
+      - run: npm run build
+      - name: Stdio render tools against the real Remotion CLI
+        run: node scripts/stdio-render-check.mjs
+        timeout-minutes: 10
 
   # Build the service image, then the derived image from the pack artifact, and prove both on Linux (docs/CI.md):
   # image-checks.sh inside a running derived container, image-e2e.mjs driving the derived image directly with the

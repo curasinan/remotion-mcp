@@ -16,7 +16,7 @@ below have a recorded moment where they caught a deliberately planted defect.
 | `sbom` | — | CycloneDX and SPDX SBOMs, plus a Trivy filesystem scan (advisory). |
 | `bundle` | `build-and-test` | Builds the `.mcpb`, enforces the size ceiling, runs the bundle assertions. |
 | `verify-bundle` | `bundle` | 6 platforms. Extracts the shipped artifact and *runs* it. |
-| `pack` | — | Builds the fixture template pack on Linux with `scripts/build-pack.mjs` and uploads `dist-pack/` as the `pack` artifact. |
+| `pack` | — | Builds the fixture template pack on Linux with `scripts/build-pack.mjs` and uploads `dist-pack/` as the `pack` artifact. Then drives the stdio render tools against the real Remotion CLI. |
 | `image` | `pack` | Builds the service image and the derived image from the `pack` artifact, then runs `image-checks.sh`, `image-e2e.mjs` and `walk-only-proof.mjs` against them. |
 | `lint-workflows` | — | `actionlint` over `.github/workflows/`. |
 | `ci-ok` | all of the above | One aggregate check, so branch protection has a single required status instead of 20 that change name whenever the matrix does. |
@@ -221,6 +221,19 @@ and `slow`. The job installs it with its own lockfile and builds it the way
    The step sets `include-hidden-files: true`, because `packHash` covers every
    file under `bundle/`, dotfiles included, and `loadPack` never re-hashes. It
    sets `if-no-files-found: error`, so a missing pack fails the job.
+5. `npm run build`, then `node scripts/stdio-render-check.mjs`. The suite tests
+   the stdio render tools against a stub CLI, which knows only the rules someone
+   wrote into it. This job has the real CLI installed, so the script starts the
+   server and renders a still, a strip, a one-frame mp4 and a gif from
+   `fixtures/pack/stdio-check/`, an entry point that is not in the pack. It
+   compares each reported path and size with the file on disk, reads the frame
+   numbers back from the pixels, and counts the frames in the mp4 and the gif.
+
+**Recorded evidence: the stdio check fails on the release before it.** On
+2026-12-25, against v1.2.1, three of its five cases failed. `frames` on
+`remotion_render_still` had never worked with the real CLI, which refuses a
+sequence directory with an extension. The stub accepted it. With the fix, all
+five passed.
 
 build-pack's rules are unit-tested as part of `npm test`:
 - `test/zod-gate.test.mjs`: the zod gate, the bounds check and discovery.

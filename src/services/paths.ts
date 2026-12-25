@@ -91,6 +91,34 @@ export function resolveExistingDirectory(candidate: string): string {
   return resolved;
 }
 
+/**
+ * Resolves the path of a file a tool will write. It refuses a path that names a directory, which `remotion render`
+ * answers by writing to another path and still exiting 0, and a broken link, which a write would follow out of the
+ * workspace. Creates nothing, so a tool can call it before its expensive work.
+ */
+export function resolveOutputFile(candidate: string): string {
+  const resolved = resolveInWorkspace(candidate);
+  const namesDirectory =
+    candidate.endsWith("/")
+    || candidate.endsWith(path.sep)
+    || fs.statSync(resolved, { throwIfNoEntry: false })?.isDirectory();
+  if (namesDirectory) {
+    throw new ToolInputError(
+      `output_path '${candidate}' names a directory, not a file.`,
+      "Add a file name to it, for example 'out/frame.png' or 'out/clip.mp4'.",
+    );
+  }
+  // resolveInWorkspace followed every link that leads somewhere, so one that is still here has no target.
+  if (fs.lstatSync(resolved, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    throw new ToolInputError(
+      `output_path '${candidate}' is a broken link.`,
+      "Remove the link, or pass another path.",
+      "path_traversal",
+    );
+  }
+  return resolved;
+}
+
 /** Creates an output file's parent directory, then re-checks it is inside the workspace. */
 export function ensureParentDirectory(filePath: string): void {
   const parent = path.dirname(filePath);

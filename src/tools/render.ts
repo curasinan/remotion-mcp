@@ -23,7 +23,7 @@ import {
   safeHandler,
   type ToolResponse,
 } from "../services/format.js";
-import { displayPath, ensureParentDirectory, resolveExistingDirectory, resolveInWorkspace } from "../services/paths.js";
+import { displayPath, ensureParentDirectory, resolveExistingDirectory, resolveOutputFile } from "../services/paths.js";
 import { tilePanels } from "../services/tile.js";
 import { ToolInputError } from "../types.js";
 import { requireEntryPoint } from "../services/entrypoint.js";
@@ -43,6 +43,19 @@ const CODECS = [
   "aac",
   "wav",
 ] as const;
+
+/** The extension the CLI gives a file named without one. */
+const CODEC_EXTENSION: Record<(typeof CODECS)[number], string> = {
+  h264: "mp4",
+  h265: "mp4",
+  vp8: "webm",
+  vp9: "webm",
+  prores: "mov",
+  gif: "gif",
+  mp3: "mp3",
+  aac: "aac",
+  wav: "wav",
+};
 
 const RenderStillShape = {
   project_dir: projectDirField,
@@ -87,7 +100,7 @@ const RenderVideoShape = {
   entry_point: entryPointField,
   composition_id: compositionIdField,
   output_path: outputPathField(
-    "Output file path relative to the workspace root, e.g. 'tactics-video/out/clip.mp4'",
+    "Output file path relative to the workspace root, with a file extension that fits the codec, e.g. 'tactics-video/out/clip.mp4'",
   ),
   codec: z
     .enum(CODECS)
@@ -148,6 +161,7 @@ function prepareRender(
   projectDir: string,
   entryPoint: string | undefined,
   outputPath: string,
+  codec?: (typeof CODECS)[number],
 ): RenderContext {
   const dir = resolveExistingDirectory(projectDir);
   if (!isRemotionProject(dir)) {
@@ -157,7 +171,15 @@ function prepareRender(
     );
   }
   const entry = requireEntryPoint(dir, entryPoint);
-  const output = resolveInWorkspace(outputPath);
+  const output = resolveOutputFile(outputPath);
+  // The CLI would add the extension itself and write to a path this tool does not report. Like the CLI, take any dot in
+  // the file name as an extension; it refuses one that does not fit the codec.
+  if (codec && !path.basename(output).includes(".")) {
+    throw new ToolInputError(
+      `output_path '${outputPath}' has no file extension.`,
+      `Name the file with one that fits codec ${codec}, for example '${path.basename(output)}.${CODEC_EXTENSION[codec]}'.`,
+    );
+  }
   ensureParentDirectory(output);
 
   const outputArg = path.relative(dir, output);
@@ -197,13 +219,12 @@ async function renderStrip(
   props: string | null,
 ): Promise<ToolResponse> {
   const requested = input.frames ?? [];
-  // Temporary sibling of the output, so it stays inside the workspace.
-  const seqDir = `${ctx.output}.frames`;
-  const seqArg = path.relative(ctx.dir, seqDir);
-  assertSafePositional(seqArg, "frame sequence directory");
+  // The CLI refuses a sequence directory with an extension, and releases before 4.0.530 take a dot anywhere in the path
+  // for one. Directly inside the project, the path it gets is this name alone.
+  const seqDir = fs.mkdtempSync(path.join(ctx.dir, "remotion-strip-"));
+  const seqArg = path.basename(seqDir);
 
   try {
-    fs.rmSync(seqDir, { recursive: true, force: true });
     const args = [
       ...cli.prefixArgs,
       "render",
@@ -213,6 +234,8 @@ async function renderStrip(
       `--frames=${requested.join(",")}`,
       `--scale=${input.scale}`,
       "--image-format=png",
+      // seqDir already exists, which a project config can make the CLI refuse.
+      "--overwrite",
       "--log=info",
     ];
     if (props) args.push(`--props=${props}`);
@@ -445,7 +468,7 @@ Error Handling:
     },
     safeHandler("remotion_render_video", async (input: RenderVideoInput) => {
       const props = validatePropsJson(input.props_json);
-      const ctx = prepareRender(input.project_dir, input.entry_point, input.output_path);
+      const ctx = prepareRender(input.project_dir, input.entry_point, input.output_path, input.codec);
       const cli = resolveRemotionCli(ctx.dir);
 
       const args = [
@@ -459,7 +482,10 @@ Error Handling:
         "--overwrite",
         "--log=info",
       ];
-      if (input.frames) args.push(`--frames=${input.frames}`);
+      // A lone number switches the CLI to image-sequence mode, which writes a directory of images. N-N is one frame of video.
+      if (input.frames) {
+        args.push(`--frames=${input.frames.includes("-") ? input.frames : `${input.frames}-${input.frames}`}`);
+      }
       if (input.concurrency) args.push(`--concurrency=${input.concurrency}`);
       if (props) args.push(`--props=${props}`);
 
