@@ -40,13 +40,18 @@ created a public package, so a derived build's `FROM` pulls it without
 image's `org.opencontainers.image.source` label links the package to this
 repository.
 
-**No check has run against a published digest.** The publish job rebuilds
-the image on each push to `main`, from the floating `node:22-bookworm-slim`
-base as it is that day. CI's `image` job proves an image it builds itself
-from the same commit, which may sit on a different base than the published
-one. Before you roll out, run this repository's proofs on the digest you pin,
-and `scripts/image-checks.sh` against your own derived image
-([below](#running-the-proofs-on-the-digest-you-pin)).
+**Pin only a digest whose proofs passed.** The publish job rebuilds the image
+on each push to `main`, from the floating `node:22-bookworm-slim` base as it is
+that day, so CI's `image` job proves a different build. The publish run's
+`verify` job therefore runs the same three proofs again, with the fixture pack
+built on the published digest. It runs after the push: a red `verify` job means
+that digest is published but must not be pinned. Digests published before that
+job existed can be proved by hand
+([`CI.md`](CI.md#verify-service-imageyml--on-every-published-digest-and-by-hand)).
+
+Those proofs use the fixture pack, not yours. Before you roll out, run
+`scripts/image-checks.sh` against your own derived image. You can also run the
+proofs on your own engine ([below](#running-the-proofs-on-the-digest-you-pin)).
 
 To build it yourself instead, from this repository:
 
@@ -371,7 +376,9 @@ rules matter for a running deployment:
 - **`packHash` is per build, not per source.** A rebuild of the same checkout
   on the same host gives the same hash. Another checkout, directory or
   machine gives a new one. Compare hashes to tell builds apart, never to
-  prove two builds came from the same sources.
+  prove two builds came from the same sources. The service logs the hash at
+  startup (`service: pack "sha256:…", Remotion "…"`), so you can tell which
+  build a container is running.
 
 ## What this repository proves, and what it does not
 
