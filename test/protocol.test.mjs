@@ -6,6 +6,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { MAX_SOURCE_BYTES } from "../dist/constants.js";
+
 let child;
 let workspace;
 let nextId = 1;
@@ -460,4 +462,22 @@ test("a valid SVG rasterizes and writes inside the workspace", async () => {
   const r = await callTool("viz_render_svg", { svg: GOOD_SVG, width: 100, output_path: "out/ok.png", return_image: false });
   assert.equal(r.result.isError, undefined);
   assert.equal(fs.existsSync(path.join(workspace, "out/ok.png")), true);
+});
+
+// Last, because a regression blocks the event loop and every later request with it.
+test("a maximum-size hostile SVG does not hang the server", async () => {
+  const pad = (head, unit, tail) => head + unit.repeat(Math.floor((MAX_SOURCE_BYTES - head.length - tail.length) / unit.length)) + tail;
+  // Spaces before > are well formed, so this one has to validate and render.
+  const spaces = pad('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"', " ", "></svg>");
+  const unended = pad("", "<svg ", "");
+
+  const validated = await callTool("viz_validate_svg", { svg: spaces, response_format: "json" });
+  assert.equal(validated.result.structuredContent.valid, true);
+  const rendered = await callTool("viz_render_svg", { svg: spaces, width: 20, return_image: false });
+  assert.equal(rendered.result.isError, undefined, rendered.result.content[0].text.slice(0, 300));
+
+  const refused = await callTool("viz_validate_svg", { svg: unended, response_format: "json" });
+  assert.equal(refused.result.structuredContent.valid, false);
+  const notRendered = await callTool("viz_render_svg", { svg: unended });
+  assert.equal(notRendered.result.isError, true);
 });
