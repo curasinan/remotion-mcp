@@ -235,7 +235,8 @@ function stubProject(name, stubBody) {
 
 /**
  * Stub that writes `produce(frames)` PNGs into the output directory. Like the real CLI, it refuses a sequence directory
- * with an extension; releases before 4.0.530 counted a dot anywhere in the path, so this does too.
+ * with an extension; releases before 4.0.530 counted a dot anywhere in the path, so this does too. It also refuses an
+ * existing directory without --overwrite, as the CLI does when the project's config turns overwriting off.
  */
 function sequenceStub(seedPath, produce = "frames") {
   return `
@@ -246,6 +247,10 @@ fs.appendFileSync(${JSON.stringify(path.join(workspace, "invocations.log"))}, ar
 const outDir = args[3];
 if (outDir.includes(".")) {
   console.error("Error: The output directory of the image sequence cannot have an extension. Got: " + outDir.split(".").pop());
+  process.exit(1);
+}
+if (fs.existsSync(outDir) && !args.includes("--overwrite")) {
+  console.error("Error: File at " + outDir + " already exists. Use --overwrite to overwrite.");
   process.exit(1);
 }
 const framesArg = (args.find((a) => a.startsWith("--frames=")) || "").slice("--frames=".length);

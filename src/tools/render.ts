@@ -234,6 +234,8 @@ async function renderStrip(
       `--frames=${requested.join(",")}`,
       `--scale=${input.scale}`,
       "--image-format=png",
+      // seqDir already exists, which a project config can make the CLI refuse.
+      "--overwrite",
       "--log=info",
     ];
     if (props) args.push(`--props=${props}`);
