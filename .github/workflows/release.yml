@@ -64,7 +64,12 @@ jobs:
           # Same raised page deadline as ci.yml.
           REMOTION_MCP_PAGE_TIMEOUT_MS: "90000"
 
-      # prepareCmd syncs the version, builds, bundles and runs the size gate.
+      # Before the release step: a release that cannot be signed must not be published.
+      - name: Install cosign
+        # v3 installs cosign 2.x, which keeps the detached .sig/.pem output that scripts/sign-bundle.mjs writes.
+        uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+
+      # prepareCmd syncs the version, builds, bundles, runs the size gate and signs, all before anything is committed or tagged.
       - name: Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -75,46 +80,8 @@ jobs:
           GIT_COMMITTER_EMAIL: curasinan9@gmail.com
         run: npx semantic-release
 
-      # The steps below only run when semantic-release produced a bundle.
-      - name: Install cosign
-        if: hashFiles('*.mcpb') != ''
-        # v3 installs cosign 2.x, which keeps the detached .sig/.pem output used below.
-        uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
-
-      - name: Sign the bundle and attach the signature to the release
-        if: hashFiles('*.mcpb') != ''
-        shell: bash
+      # Also runs when there was nothing to release, so an unfinished release keeps this workflow red until it is repaired.
+      - name: Check that the stated version is fully released
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-
-          # Require exactly one bundle.
-          shopt -s nullglob
-          bundles=(*.mcpb)
-          if [ "${#bundles[@]}" -ne 1 ]; then
-            echo "Expected exactly one .mcpb in the workspace, found ${#bundles[@]}:" >&2
-            printf '  %s\n' "${bundles[@]:-(none)}" >&2
-            exit 1
-          fi
-          BUNDLE="${bundles[0]}"
-
-          # Keyless signing; the signature is recorded in the Rekor transparency log.
-          cosign sign-blob --yes \
-            --output-signature "${BUNDLE}.sig" \
-            --output-certificate "${BUNDLE}.pem" \
-            "$BUNDLE"
-
-          # Verify before upload; keep this identity in sync with README "Verifying a release".
-          cosign verify-blob \
-            --certificate "${BUNDLE}.pem" \
-            --signature "${BUNDLE}.sig" \
-            --certificate-identity-regexp "^https://github\.com/${GITHUB_REPOSITORY}/\.github/workflows/release\.yml@refs/heads/main$" \
-            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-            "$BUNDLE"
-
-          # semantic-release tags as v<version>.
-          TAG="v$(jq -r .version package.json)"
-          gh release upload "$TAG" "${BUNDLE}.sig" "${BUNDLE}.pem" --clobber
-
-          echo "Signed ${BUNDLE} and attached ${BUNDLE}.sig and ${BUNDLE}.pem to ${TAG}."
+        run: node scripts/check-release.mjs
