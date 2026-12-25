@@ -672,10 +672,10 @@ test("startService empties and recreates RENDER_TEMP_ROOT at mode 0700 before it
 });
 
 test("startService logs which pack it runs, on one line whatever the manifest holds", TIMED, async (t) => {
-  const pack = { ...PACK, manifest: { ...PACK.manifest, packHash: "sha256:abc\nservice: forged", remotionVersion: "4.0.532" } };
+  const pack = { ...PACK, manifest: { ...PACK.manifest, packHash: "sha256:abc\nservice:\u0085\u2028\u202eforged", remotionVersion: "4.0.532" } };
   const s = await startFor(t, { preflight: async () => ({ pack, cli: { file: process.execPath, prefixArgs: [CLI_SCRIPT] } }) });
   assert.deepEqual(s.logs.filter((line) => line.startsWith("service: pack ")),
-    ['service: pack "sha256:abc\\nservice: forged", Remotion "4.0.532"']);
+    ['service: pack "sha256:abc\\nservice:\\u0085\\u2028\\u202eforged", Remotion "4.0.532"']);
 });
 
 /** The one message for a RENDER_TEMP_ROOT that exists but is not a plain directory. */

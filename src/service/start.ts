@@ -44,6 +44,14 @@ function errnoOf(err: unknown): string {
   return typeof code === "string" ? code : "no error code";
 }
 
+/**
+ * A manifest string as JSON in plain ASCII. loadPack checks these only as non-empty, and JSON.stringify leaves the C1
+ * controls and the line separators raw, so anything that is not printable ASCII is escaped: the log line stays one line.
+ */
+function quoted(text: string): string {
+  return JSON.stringify(text).replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
 /** Removes every entry inside `dir`, each on its own, passing each failure to `onError`. */
 function removeEntries(dir: string, onError: (err: unknown) => void): void {
   for (const name of fs.readdirSync(dir)) {
@@ -156,8 +164,7 @@ export async function startService(env: NodeJS.ProcessEnv, deps: StartDeps = {})
     });
   });
   const { port } = server.address() as AddressInfo;
-  // Quoted, since the manifest's two fields are only checked as non-empty strings: this must stay one line.
-  note(`service: pack ${JSON.stringify(pack.manifest.packHash)}, Remotion ${JSON.stringify(pack.manifest.remotionVersion)}`);
+  note(`service: pack ${quoted(pack.manifest.packHash)}, Remotion ${quoted(pack.manifest.remotionVersion)}`);
   note(`service: listening on ${cfg.host}:${port}`);
 
   let stopping: Promise<void> | undefined;
