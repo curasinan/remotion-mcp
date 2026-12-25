@@ -212,20 +212,22 @@ const swatchPack = (t, schema) => tempPack(t, (m) => { m.templates[1].propsSchem
 
 test("a $ref is exactly #/$defs/<name> of [A-Za-z0-9_.-], so ajv follows the def the walker checked", (t) => {
   // Def `a` holds an unbounded string schema as its `default`, an annotation the walker never visits. Each ref
-  // names a sibling def bounded to one character. ajv percent-decodes the fragment and splits it on "/", so a `live`
-  // ref reaches $defs.a.default instead. The ~1 ref is not live, since ajv unescapes it to the sibling's name, but
-  // that name holds a "/" all the same.
+  // names a sibling def bounded to one character. ajv splits the fragment on "/", so the plain "/" ref reaches
+  // $defs.a.default instead and is `live`. The ~1 ref is not, since ajv unescapes it to the sibling's name, but that
+  // name holds a "/" all the same. ajv cannot resolve the %2F refs at all; with fast-uri before 3.1.6 they were live.
   const long = "y".repeat(200_000);
   for (const [key, $ref, live] of [
-    ["a%2Fdefault", "#/$defs/a%2Fdefault", true],
-    ["a%2fdefault", "#/$defs/a%2fdefault", true],
+    ["a%2Fdefault", "#/$defs/a%2Fdefault", "unresolved"],
+    ["a%2fdefault", "#/$defs/a%2fdefault", "unresolved"],
     ["a/default", "#/$defs/a~1default", false],
     ["a/default", "#/$defs/a/default", true],
   ]) {
     const schema = { $defs: { a: { type: "string", maxLength: 5, default: { type: "string" } }, [key]: ONE },
       ...obj({ x: { $ref } }) };
     // The premise: ajv itself lets the over-long string through a live ref.
-    assert.equal(new Ajv2020({ strict: true }).compile(schema)({ x: long }), live, `ajv on ${$ref}`);
+    const compile = () => new Ajv2020({ strict: true }).compile(schema);
+    if (live === "unresolved") assert.throws(compile, /can't resolve reference/, `ajv on ${$ref}`);
+    else assert.equal(compile()({ x: long }), live, `ajv on ${$ref}`);
     assert.deepEqual(checkSchemaVocabulary(schema),
       ["/properties/x: $ref must be #/$defs/<name>", `/$defs/${key.replaceAll("/", "~1")}: def name not allowed`], $ref);
     assert.ok(refusal(swatchPack(t, schema)) instanceof PackError, $ref);
