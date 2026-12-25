@@ -51,6 +51,31 @@ test("rasterizeSvg refuses an SVG that references a local file", () => {
   assert.throws(() => rasterizeSvg(svg, 100), /outside the document/);
 });
 
+// The report repeats the XML parser's own message, code and line, so a parser update must keep them.
+test("malformed XML is reported with the parser's message, code and line", () => {
+  const cases = [
+    ["<path>\n", "Expected closing tag 'path' (opened in line 2, col 1) instead of closing tag 'svg'. (InvalidTag)", 3],
+    ["<g/>\n<g a=1/>", "Attribute 'a' is without value. (InvalidAttr)", 3],
+    ['<g\n a="1"\n a="2"/>', "Attribute 'a' is repeated. (InvalidAttr)", 4],
+    ["<text>a & b</text>", "char '&' is not expected. (InvalidChar)", 2],
+  ];
+  for (const [body, message, line] of cases) {
+    const { issues } = validateSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">\n${body}</svg>`);
+    assert.deepEqual(issues.map((i) => [i.code, i.message, i.line]),
+      [["malformed_xml", `XML is not well formed: ${message}`, line]]);
+  }
+});
+
+// The root tag runs from the first <svg to the first > after it.
+test("the root tag's attributes are read, whatever comes before it", () => {
+  const read = (svg) => { const r = validateSvg(svg); return [r.detected_viewbox, r.detected_width, r.detected_height]; };
+  assert.deepEqual(read('<?xml version="1.0"?>\n<!-- a > b -->\n<svg\n viewBox="0 0 4 3" width="40"\n height=\'30\'><svg viewBox="0 0 9 9"/></svg>'),
+    ["0 0 4 3", "40", "30"]);
+  assert.deepEqual(read('<SVG viewBox="0 0 4 3"></SVG>'), ["0 0 4 3", null, null]);
+  assert.deepEqual(read('<svgx viewBox="0 0 4 3"></svgx>'), [null, null, null]);
+  assert.deepEqual(read('<svg viewBox="0 0 4 3"'), [null, null, null]);
+});
+
 // Resource exhaustion: raster pixel budget.
 test("rasterizeSvg rejects an oversized derived height instead of aborting", () => {
   const tall = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 5000000"><rect width="100" height="5000000"/></svg>';

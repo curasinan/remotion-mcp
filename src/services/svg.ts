@@ -6,6 +6,17 @@ import type { SvgIssue, SvgValidationReport } from "../types.js";
 const HTML_ONLY_ENTITIES =
   /&(nbsp|copy|reg|trade|hellip|mdash|ndash|rsquo|lsquo|rdquo|ldquo|bull|dagger|permil|eacute|uuml|deg);/g;
 
+/**
+ * The first `<svg` through the next `>`, or "" when there is none.
+ * Not `/<svg\b[^>]*>/`: without a `>`, that rescans the rest of the source from every `<svg`.
+ */
+function readRootTag(source: string): string {
+  const start = source.search(/<svg\b/i);
+  if (start === -1) return "";
+  const end = source.indexOf(">", start);
+  return end === -1 ? "" : source.slice(start, end + 1);
+}
+
 /** Reads a single- or double-quoted attribute, not matching inside names like `stroke-width`. */
 function readAttribute(tag: string, name: string): string | null {
   const match = new RegExp(`(?<![-\\w:])${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "i").exec(tag);
@@ -67,7 +78,7 @@ export function validateSvg(source: string): SvgValidationReport {
     });
   }
 
-  const rootTag = /<svg\b[^>]*>/i.exec(source)?.[0] ?? "";
+  const rootTag = readRootTag(source);
   const viewBox = readAttribute(rootTag, "viewBox");
   const width = readAttribute(rootTag, "width");
   const height = readAttribute(rootTag, "height");
