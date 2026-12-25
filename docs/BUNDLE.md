@@ -142,10 +142,23 @@ unzip -p remotion-viz-1.1.0.mcpb node_modules/.package-lock.json > pl.json
 npm audit --package-lock-only
 ```
 
-The three `npm audit` "high" advisories that appear against this tree are all in
-`extract-zip` via `@puppeteer/browsers`, on the browser-download path this
-server never calls (`puppeteer-core` does not import `install`). They are
-documented as unreachable rather than force-upgraded; see the CI notes.
+On 2026-12-25 this lists nine packages, all rated high. Six are listed only because
+they depend on one of these three, which have the advisories:
+
+| Package | Comes with | Does the server reach it? |
+| --- | --- | --- |
+| `zod` 3 | direct dependency | **Yes**, with a small effect. [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5): it keeps one error per bad array element. `frames` of `remotion_render_still` is the only typed array a tool takes, and a million bad values cost about a second. |
+| `extract-zip` | `puppeteer-core`, through `@puppeteer/browsers` | No. It unpacks a downloaded browser, and the server never downloads one that way. |
+| `basic-ftp` | `puppeteer-core`, through `proxy-agent` | No. It is loaded only to fetch a proxy script over FTP. |
+
+Each needs a major update: `zod` 4, or `puppeteer-core` 26, which needs a newer Node
+than the 22.0 the manifest promises. CI fails only on a critical advisory
+(`.github/workflows/ci.yml`), so check this table again when the audit's output changes.
+
+Bundles up to v1.2.2 also carry `fast-xml-parser` 4, and there the server does reach the
+advisory. [GHSA-7cfw-w2rf-f3jc](https://github.com/advisories/GHSA-7cfw-w2rf-f3jc): an SVG
+with a very long run of spaces inside a tag hangs `viz_validate_svg` and `viz_render_svg`.
+Later bundles carry version 5, which fixes it.
 
 ## Rebuilding
 
